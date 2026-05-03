@@ -1,4 +1,4 @@
-import { BrowserRouter, Routes, Route, NavLink } from "react-router-dom";
+import { BrowserRouter, NavLink, Route, Routes } from "react-router-dom";
 import { BrainCircuit, History as HistoryIcon, LayoutDashboard } from "lucide-react";
 import { Dashboard } from "./pages/Dashboard";
 import { History } from "./pages/History";
@@ -33,7 +33,7 @@ export function App() {
 
           <nav className="flex flex-col gap-2">
             <NavItem to="/" icon={LayoutDashboard} label="Dashboard" />
-            <NavItem to="/history" icon={HistoryIcon} label="Geçmiş" />
+            <NavItem to="/history" icon={HistoryIcon} label="Gecmis" />
           </nav>
         </aside>
 
@@ -47,7 +47,7 @@ export function App() {
         <nav className="fixed inset-x-0 bottom-0 z-50 border-t border-white/10 bg-[#0a0a0c]/95 px-4 py-3 backdrop-blur-xl lg:hidden">
           <div className="mx-auto flex max-w-md gap-2">
             <NavItem to="/" icon={LayoutDashboard} label="Dashboard" />
-            <NavItem to="/history" icon={HistoryIcon} label="Geçmiş" />
+            <NavItem to="/history" icon={HistoryIcon} label="Gecmis" />
           </div>
         </nav>
       </div>

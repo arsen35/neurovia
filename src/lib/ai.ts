@@ -12,9 +12,12 @@ export type ImagePrediction = {
 
 type GenerateImageParams = {
   prompt: string;
-  inputImage: string;
+  inputImage?: string;
   aspectRatio: string;
   quality?: 'draft' | 'standard' | 'ultra';
+  modelId: string;
+  provider: 'replicate' | 'fal';
+  advanced?: Record<string, string | number | boolean>;
 };
 
 const invokeGenerateImage = async (body: Record<string, unknown>): Promise<ImagePrediction> => {
@@ -41,6 +44,9 @@ export const aiService = {
       input_image: params.inputImage,
       aspect_ratio: params.aspectRatio,
       quality: params.quality,
+      model_id: params.modelId,
+      provider: params.provider,
+      advanced: params.advanced ?? {},
     });
   },
 

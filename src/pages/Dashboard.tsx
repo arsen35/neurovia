@@ -1,14 +1,16 @@
-import { ChangeEvent, useEffect, useState } from 'react';
+import { ChangeEvent, useEffect, useMemo, useState } from 'react';
 import {
+  AlertCircle,
   Box,
   Check,
   Clock,
+  Cpu,
   Download,
-  AlertCircle,
   Image as ImageIcon,
   Layers,
   Maximize2,
   RotateCcw,
+  SlidersHorizontal,
   Sparkles,
   Upload,
   Wand2,
@@ -17,6 +19,7 @@ import {
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { aiService } from '../lib/ai';
+import { getDefaultAdvancedValues, getModelById, IMAGE_MODELS } from '../lib/modelCatalog';
 import type { AspectRatio, Generation, Quality } from '../types/generation';
 
 const PRESETS = [
@@ -24,7 +27,7 @@ const PRESETS = [
     id: 'editorial',
     name: 'High-End Editorial',
     icon: Sparkles,
-    description: 'Vogue tarzı moda çekimi',
+    description: 'Moda cekimi',
     prompt:
       'luxury fashion editorial product photography, refined styling, cinematic softbox lighting, premium magazine finish, elegant composition, crisp details',
   },
@@ -32,7 +35,7 @@ const PRESETS = [
     id: 'ecommerce',
     name: 'E-commerce White',
     icon: Box,
-    description: 'Beyaz zemin, temiz ürün',
+    description: 'Beyaz zemin',
     prompt:
       'clean ecommerce product photography on seamless white studio background, accurate color, natural product proportions, soft commercial shadows, catalog ready',
   },
@@ -40,7 +43,7 @@ const PRESETS = [
     id: 'jewelry',
     name: 'Jewelry Macro',
     icon: Layers,
-    description: 'Takı ve detay vurgusu',
+    description: 'Taki detayi',
     prompt:
       'macro luxury jewelry photography, precise reflections, polished metal and gemstone detail, controlled highlights, premium dark-to-neutral studio lighting',
   },
@@ -49,9 +52,9 @@ const PRESETS = [
 const RATIOS: AspectRatio[] = ['1:1', '4:3', '3:4', '16:9', '9:16'];
 
 const QUALITIES: { id: Quality; label: string; sub: string }[] = [
-  { id: 'draft', label: 'Draft', sub: '~8 sn' },
-  { id: 'standard', label: 'Standard', sub: '~18 sn' },
-  { id: 'ultra', label: 'Ultra HD', sub: '~45 sn' },
+  { id: 'draft', label: 'Draft', sub: '1K' },
+  { id: 'standard', label: 'Standard', sub: '2K' },
+  { id: 'ultra', label: 'Ultra HD', sub: '4K' },
 ];
 
 export const Dashboard = () => {
@@ -63,10 +66,20 @@ export const Dashboard = () => {
   const [result, setResult] = useState<string | null>(null);
   const [ratio, setRatio] = useState<AspectRatio>('1:1');
   const [quality, setQuality] = useState<Quality>('standard');
+  const [selectedModelId, setSelectedModelId] = useState(IMAGE_MODELS[0].id);
+  const [advancedValues, setAdvancedValues] = useState<Record<string, string | number | boolean>>(
+    getDefaultAdvancedValues(IMAGE_MODELS[0]),
+  );
   const [history, setHistory] = useState<Generation[]>([]);
   const [progress, setProgress] = useState(0);
   const [toast, setToast] = useState<{ type: 'error' | 'success'; message: string } | null>(null);
   const [previewImage, setPreviewImage] = useState<string | null>(null);
+
+  const selectedModel = useMemo(() => getModelById(selectedModelId), [selectedModelId]);
+
+  useEffect(() => {
+    setAdvancedValues(getDefaultAdvancedValues(selectedModel));
+  }, [selectedModel]);
 
   useEffect(() => {
     if (!toast) return;
@@ -82,22 +95,24 @@ export const Dashboard = () => {
       .limit(8);
 
     if (error) {
-      console.error('Veri çekme hatası:', error.message);
-      setToast({ type: 'error', message: 'Geçmiş görseller yüklenemedi.' });
+      console.error('History fetch error:', error.message);
+      setToast({ type: 'error', message: 'Gecmis gorseller yuklenemedi.' });
       return;
     }
 
     if (data && data.length > 0) {
       setHistory(data as Generation[]);
-      if (!result) {
-        setResult(data[0].image_url);
-      }
+      if (!result) setResult(data[0].image_url);
     }
   };
 
   useEffect(() => {
     fetchHistory();
   }, []);
+
+  const updateAdvancedValue = (id: string, value: string | number | boolean) => {
+    setAdvancedValues((current) => ({ ...current, [id]: value }));
+  };
 
   const handleFileChange = (e: ChangeEvent<HTMLInputElement>) => {
     if (e.target.files?.[0]) {
@@ -108,9 +123,35 @@ export const Dashboard = () => {
     }
   };
 
+  const uploadInputImage = async () => {
+    if (!file || !selectedModel.supportsImageInput) return undefined;
+
+    const safeName = file.name
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-zA-Z0-9._-]/g, '-')
+      .replace(/-+/g, '-');
+    const fileName = `${crypto.randomUUID()}_${safeName}`;
+    const { data: uploadData, error: uploadError } = await supabase.storage
+      .from('generations')
+      .upload(fileName, file, { upsert: false });
+
+    if (uploadError) throw uploadError;
+
+    const { data: publicUrlData } = supabase.storage.from('generations').getPublicUrl(uploadData.path);
+    if (!publicUrlData.publicUrl) throw new Error('Yuklenen gorsel icin public URL alinamadi.');
+
+    return publicUrlData.publicUrl;
+  };
+
   const handleGenerate = async () => {
-    if (!file) {
-      setToast({ type: 'error', message: 'Önce bir görsel yükleyin.' });
+    const preset = PRESETS.find((p) => p.id === selectedPreset) ?? PRESETS[0];
+    const prompt = [preset.prompt, customPrompt.trim(), 'high-end commercial photography, no text, no watermark']
+      .filter(Boolean)
+      .join(', ');
+
+    if (!prompt.trim()) {
+      setToast({ type: 'error', message: 'Prompt bos olamaz.' });
       return;
     }
 
@@ -120,46 +161,26 @@ export const Dashboard = () => {
     setToast(null);
 
     try {
-      const preset = PRESETS.find((p) => p.id === selectedPreset) ?? PRESETS[0];
-      const safeName = file.name
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '')
-        .replace(/[^a-zA-Z0-9._-]/g, '-')
-        .replace(/-+/g, '-');
-      const fileName = `${crypto.randomUUID()}_${safeName}`;
-      const { data: uploadData, error: uploadError } = await supabase.storage
-        .from('generations')
-        .upload(fileName, file, { upsert: false });
-
-      if (uploadError) throw uploadError;
-
-      const { data: publicUrlData } = supabase.storage
-        .from('generations')
-        .getPublicUrl(uploadData.path);
-
-      if (!publicUrlData.publicUrl) {
-        throw new Error('Yüklenen görsel için public URL alınamadı.');
-      }
-
+      const inputImage = await uploadInputImage();
       setProgress(30);
 
-      const prompt = [preset.prompt, customPrompt.trim(), 'high-end commercial photography, no text, no watermark']
-        .filter(Boolean)
-        .join(', ');
       const prediction = await aiService.generateImage({
         prompt,
-        inputImage: publicUrlData.publicUrl,
+        inputImage,
         aspectRatio: ratio,
         quality,
+        modelId: selectedModel.id,
+        provider: selectedModel.provider,
+        advanced: advancedValues,
       });
 
       let currentPrediction = prediction;
-      const maxAttempts = 90;
+      const maxAttempts = selectedModel.provider === 'fal' ? 120 : 90;
 
       for (let attempt = 0; attempt < maxAttempts; attempt++) {
         if (currentPrediction.status === 'succeeded') break;
         if (currentPrediction.status === 'failed' || currentPrediction.status === 'canceled') {
-          throw new Error(currentPrediction.error || `AI üretimi ${currentPrediction.status}.`);
+          throw new Error(currentPrediction.error || `AI generation ${currentPrediction.status}.`);
         }
 
         await new Promise((resolve) => setTimeout(resolve, 2500));
@@ -168,18 +189,18 @@ export const Dashboard = () => {
       }
 
       if (currentPrediction.status !== 'succeeded') {
-        throw new Error('AI üretim zaman aşımına uğradı. Replicate panelinden prediction durumunu kontrol edin.');
+        throw new Error('AI uretimi zaman asimina ugradi. Provider panelinden prediction durumunu kontrol edin.');
       }
 
       if (!currentPrediction.outputUrl) {
-        console.error('Prediction detayları:', currentPrediction.raw ?? currentPrediction);
-        throw new Error('AI başarılı döndü ama görsel URL bilgisi bulunamadı.');
+        console.error('Prediction details:', currentPrediction.raw ?? currentPrediction);
+        throw new Error('AI basarili dondu ama gorsel URL bilgisi bulunamadi.');
       }
 
       const { error: insertError } = await supabase.from('generations').insert([
         {
           image_url: currentPrediction.outputUrl,
-          prompt: `${preset.name}: ${customPrompt.trim() || preset.description}`,
+          prompt: `${selectedModel.shortLabel} - ${preset.name}: ${customPrompt.trim() || preset.description}`,
           quality,
           ratio,
           status: 'completed',
@@ -190,7 +211,7 @@ export const Dashboard = () => {
 
       setProgress(100);
       setResult(currentPrediction.outputUrl);
-      setToast({ type: 'success', message: 'Görsel başarıyla üretildi.' });
+      setToast({ type: 'success', message: 'Gorsel basariyla uretildi.' });
       await fetchHistory();
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Bilinmeyen hata';
@@ -214,7 +235,7 @@ export const Dashboard = () => {
         .panel {
           background: rgba(255,255,255,.035);
           border: 1px solid rgba(255,255,255,.08);
-          border-radius: 20px;
+          border-radius: 18px;
           backdrop-filter: blur(12px);
         }
         .gen-btn:hover:not(:disabled) {
@@ -247,11 +268,11 @@ export const Dashboard = () => {
           </div>
         </div>
         <div className="hidden items-center gap-2 text-xs font-medium text-zinc-500 sm:flex">
-          <div className="h-2 w-2 rounded-full bg-green-500" /> API Connected
+          <div className="h-2 w-2 rounded-full bg-green-500" /> Multi-provider ready
         </div>
       </header>
 
-      <div className="grid gap-4 p-4 sm:p-6 lg:grid-cols-[280px_minmax(0,1fr)_260px] lg:p-4 xl:gap-5">
+      <div className="grid gap-4 p-4 sm:p-6 lg:grid-cols-[280px_minmax(0,1fr)_300px] lg:p-4 xl:gap-5">
         <aside className="order-2 flex min-w-0 flex-col gap-4 lg:order-1">
           <div className="panel p-4 sm:p-5">
             <label className="mb-4 block text-[10px] font-bold uppercase tracking-widest text-zinc-500">Style Preset</label>
@@ -287,13 +308,13 @@ export const Dashboard = () => {
               value={customPrompt}
               onChange={(e) => setCustomPrompt(e.target.value)}
               className="min-h-32 w-full resize-none rounded-xl border border-white/5 bg-black/40 p-3 text-sm outline-none transition-all placeholder:text-zinc-700 focus:border-blue-500/50 lg:min-h-0 lg:flex-1"
-              placeholder="e.g. golden hour, soft shadows..."
+              placeholder="golden hour, softer shadows, premium catalog framing..."
             />
           </div>
 
           <button
             onClick={handleGenerate}
-            disabled={isGenerating || !file}
+            disabled={isGenerating}
             className="gen-btn sticky bottom-24 z-20 flex w-full items-center justify-center gap-2 rounded-2xl bg-blue-600 py-4 text-sm font-bold shadow-lg shadow-blue-900/20 transition-all disabled:cursor-not-allowed disabled:opacity-30 lg:static"
           >
             {isGenerating ? <div className="h-4 w-4 animate-spin rounded-full border-2 border-white/20 border-t-white" /> : <><Wand2 size={16} /> Generate Image</>}
@@ -319,18 +340,24 @@ export const Dashboard = () => {
                 <label className="flex h-full min-h-[300px] w-full cursor-pointer flex-col items-center justify-center px-6 text-center transition-colors hover:bg-white/[0.02]">
                   <Upload className="mb-3 text-zinc-600" size={32} />
                   <span className="text-sm font-medium text-zinc-500">Drop image here</span>
+                  <span className="mt-1 text-[10px] text-zinc-700">Optional for text-to-image models</span>
                   <input type="file" className="hidden" accept="image/*" onChange={handleFileChange} />
                 </label>
               ) : (
                 <div className="relative flex h-full min-h-[300px] w-full items-center justify-center p-4 sm:p-6">
-                  <img src={previewUrl} className="max-h-full max-w-full object-contain" alt="Yüklenen görsel önizlemesi" />
+                  <img src={previewUrl} className="max-h-full max-w-full object-contain" alt="Uploaded preview" />
+                  {!selectedModel.supportsImageInput && (
+                    <div className="absolute left-4 top-4 rounded-full border border-amber-400/20 bg-amber-400/10 px-3 py-1 text-[10px] font-bold text-amber-200">
+                      This model ignores image input
+                    </div>
+                  )}
                   <button
                     onClick={() => {
                       setFile(null);
                       setPreviewUrl(null);
                     }}
                     className="absolute right-4 top-4 rounded-full bg-black/70 px-3 py-2 text-sm text-white/70 transition-all hover:bg-red-500/20 hover:text-red-300"
-                    aria-label="Yüklenen görseli kaldır"
+                    aria-label="Yuklenen gorseli kaldir"
                   >
                     x
                   </button>
@@ -346,7 +373,7 @@ export const Dashboard = () => {
                     <p className="text-[10px] font-bold uppercase tracking-widest text-blue-500">AI Pipeline Active</p>
                   </div>
                 ) : result ? (
-                  <img src={result} className="max-h-full max-w-full object-contain" alt="Üretilen görsel" />
+                  <img src={result} className="max-h-full max-w-full object-contain" alt="Generated image" />
                 ) : (
                   <div className="text-center opacity-10">
                     <ImageIcon size={48} className="mx-auto mb-2" />
@@ -360,7 +387,7 @@ export const Dashboard = () => {
                   <a href={result} download className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-white px-3 py-3 text-xs font-bold text-black transition-all hover:bg-zinc-200">
                     <Download size={14} /> Download Image
                   </a>
-                  <button onClick={() => setPreviewImage(result)} className="rounded-xl bg-white/5 p-3 text-zinc-400 transition-all hover:bg-white/10" aria-label="Görseli büyüt">
+                  <button onClick={() => setPreviewImage(result)} className="rounded-xl bg-white/5 p-3 text-zinc-400 transition-all hover:bg-white/10" aria-label="Gorseli buyut">
                     <Maximize2 size={14} />
                   </button>
                 </div>
@@ -371,11 +398,36 @@ export const Dashboard = () => {
 
         <aside className="order-3 flex min-w-0 flex-col gap-4">
           <div className="panel p-4 sm:p-5">
+            <label className="mb-4 flex items-center gap-2 text-[10px] font-bold uppercase tracking-widest text-zinc-500">
+              <Cpu size={12} /> Model
+            </label>
+            <select
+              value={selectedModelId}
+              onChange={(e) => setSelectedModelId(e.target.value)}
+              className="mb-3 w-full rounded-xl border border-white/10 bg-black/60 px-3 py-3 text-xs font-bold text-zinc-100 outline-none focus:border-blue-500/60"
+            >
+              {IMAGE_MODELS.map((model) => (
+                <option key={model.id} value={model.id}>
+                  {model.shortLabel} - {model.provider}
+                </option>
+              ))}
+            </select>
+            <div className="rounded-xl border border-white/5 bg-black/30 p-3">
+              <p className="text-xs font-bold text-zinc-200">{selectedModel.label}</p>
+              <p className="mt-1 text-[10px] leading-4 text-zinc-500">{selectedModel.description}</p>
+              <div className="mt-3 flex flex-wrap gap-2 text-[10px] font-bold">
+                <span className="rounded-full bg-blue-500/10 px-2 py-1 text-blue-300">{selectedModel.provider}</span>
+                <span className="rounded-full bg-white/5 px-2 py-1 text-zinc-400">{selectedModel.priceText}</span>
+              </div>
+            </div>
+          </div>
+
+          <div className="panel p-4 sm:p-5">
             <label className="mb-4 block text-[10px] font-bold uppercase tracking-widest text-zinc-500">Settings</label>
-            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-1">
+            <div className="grid gap-4">
               <div>
                 <p className="mb-2 text-[10px] font-bold uppercase text-zinc-600">Aspect Ratio</p>
-                <div className="grid grid-cols-5 gap-2 lg:flex lg:flex-wrap">
+                <div className="grid grid-cols-5 gap-2">
                   {RATIOS.map((r) => (
                     <button
                       key={r}
@@ -391,7 +443,7 @@ export const Dashboard = () => {
               </div>
               <div>
                 <p className="mb-2 text-[10px] font-bold uppercase text-zinc-600">Quality</p>
-                <div className="grid gap-2 sm:grid-cols-3 lg:grid-cols-1">
+                <div className="grid gap-2">
                   {QUALITIES.map((q) => (
                     <button
                       key={q.id}
@@ -406,6 +458,70 @@ export const Dashboard = () => {
                   ))}
                 </div>
               </div>
+            </div>
+          </div>
+
+          <div className="panel p-4 sm:p-5">
+            <label className="mb-4 flex items-center gap-2 text-[10px] font-bold uppercase tracking-widest text-zinc-500">
+              <SlidersHorizontal size={12} /> Advanced
+            </label>
+            <div className="grid gap-3">
+              {selectedModel.controls.length === 0 && <p className="text-xs text-zinc-600">This model has no extra controls.</p>}
+              {selectedModel.controls.map((control) => {
+                const value = advancedValues[control.id] ?? control.defaultValue;
+
+                if (control.type === 'select') {
+                  return (
+                    <label key={control.id} className="grid gap-2 text-[10px] font-bold uppercase text-zinc-600">
+                      {control.label}
+                      <select
+                        value={String(value)}
+                        onChange={(e) => updateAdvancedValue(control.id, e.target.value)}
+                        className="rounded-lg border border-white/10 bg-black/60 px-3 py-2 text-xs normal-case text-zinc-100 outline-none focus:border-blue-500/60"
+                      >
+                        {control.options.map((option) => (
+                          <option key={option.value} value={option.value}>
+                            {option.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  );
+                }
+
+                if (control.type === 'toggle') {
+                  return (
+                    <label key={control.id} className="flex items-center justify-between gap-3 rounded-lg bg-white/5 px-3 py-2 text-xs text-zinc-300">
+                      <span>{control.label}</span>
+                      <input
+                        type="checkbox"
+                        checked={Boolean(value)}
+                        onChange={(e) => updateAdvancedValue(control.id, e.target.checked)}
+                        className="h-4 w-4 accent-blue-500"
+                      />
+                    </label>
+                  );
+                }
+
+                const numericValue = Number(value);
+                return (
+                  <label key={control.id} className="grid gap-2 text-[10px] font-bold uppercase text-zinc-600">
+                    <span className="flex justify-between">
+                      {control.label}
+                      <span className="text-blue-300">{control.display ? control.display(numericValue) : numericValue}</span>
+                    </span>
+                    <input
+                      type="range"
+                      min={control.min}
+                      max={control.max}
+                      step={control.step}
+                      value={numericValue}
+                      onChange={(e) => updateAdvancedValue(control.id, Number(e.target.value))}
+                      className="w-full accent-blue-500"
+                    />
+                  </label>
+                );
+              })}
             </div>
           </div>
 
@@ -435,13 +551,13 @@ export const Dashboard = () => {
           <button
             onClick={() => setPreviewImage(null)}
             className="absolute right-4 top-4 rounded-full bg-white/10 p-3 text-white transition-colors hover:bg-white/20"
-            aria-label="Önizlemeyi kapat"
+            aria-label="Onizlemeyi kapat"
           >
             <X size={18} />
           </button>
           <div className="flex max-h-[88dvh] w-full max-w-6xl flex-col gap-3">
             <div className="min-h-0 flex-1 overflow-hidden rounded-2xl border border-white/10 bg-black">
-              <img src={previewImage} className="h-full max-h-[78dvh] w-full object-contain" alt="Büyük görsel önizleme" />
+              <img src={previewImage} className="h-full max-h-[78dvh] w-full object-contain" alt="Large image preview" />
             </div>
             <a href={previewImage} download className="mx-auto flex items-center justify-center gap-2 rounded-xl bg-white px-5 py-3 text-xs font-bold text-black transition-colors hover:bg-zinc-200">
               <Download size={14} /> Download Image
