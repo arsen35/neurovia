@@ -23,6 +23,7 @@
     "@types/node": "^22.10.2",
     "@types/react": "^19.1.16",
     "@types/react-dom": "^19.1.9",
+    "supabase": "^2.98.0",
     "tailwindcss": "^4.2.4"
   }
 }
