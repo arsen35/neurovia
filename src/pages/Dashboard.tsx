@@ -1,17 +1,53 @@
-import { useState, ChangeEvent, useEffect } from 'react';
-import { Upload, Wand2, Image as ImageIcon, Sparkles, Layers, Box, Download, RotateCcw, Maximize2, Zap, Clock, Settings2, Check } from 'lucide-react';
+import { ChangeEvent, useEffect, useState } from 'react';
+import {
+  Box,
+  Check,
+  Clock,
+  Download,
+  AlertCircle,
+  Image as ImageIcon,
+  Layers,
+  Maximize2,
+  RotateCcw,
+  Sparkles,
+  Upload,
+  Wand2,
+  X,
+  Zap,
+} from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { aiService } from '../lib/ai';
+import type { AspectRatio, Generation, Quality } from '../types/generation';
 
-/* ─── TYPES & DATA ─── */
-type AspectRatio = '1:1' | '4:3' | '3:4' | '16:9' | '9:16';
-type Quality = 'draft' | 'standard' | 'ultra';
 const PRESETS = [
-  { id: 'editorial', name: 'High-End Editorial', icon: Sparkles, description: 'Vogue tarzı moda çekimi' },
-  { id: 'ecommerce', name: 'E-commerce White', icon: Box, description: 'Beyaz zemin, temiz ürün' },
-  { id: 'jewelry', name: 'Jewelry Macro', icon: Layers, description: 'Takı & detay vurgusu' },
+  {
+    id: 'editorial',
+    name: 'High-End Editorial',
+    icon: Sparkles,
+    description: 'Vogue tarzı moda çekimi',
+    prompt:
+      'luxury fashion editorial product photography, refined styling, cinematic softbox lighting, premium magazine finish, elegant composition, crisp details',
+  },
+  {
+    id: 'ecommerce',
+    name: 'E-commerce White',
+    icon: Box,
+    description: 'Beyaz zemin, temiz ürün',
+    prompt:
+      'clean ecommerce product photography on seamless white studio background, accurate color, natural product proportions, soft commercial shadows, catalog ready',
+  },
+  {
+    id: 'jewelry',
+    name: 'Jewelry Macro',
+    icon: Layers,
+    description: 'Takı ve detay vurgusu',
+    prompt:
+      'macro luxury jewelry photography, precise reflections, polished metal and gemstone detail, controlled highlights, premium dark-to-neutral studio lighting',
+  },
 ];
-const RATIOS: AspectRatio[] = ['1:1','4:3','3:4','16:9','9:16'];
+
+const RATIOS: AspectRatio[] = ['1:1', '4:3', '3:4', '16:9', '9:16'];
+
 const QUALITIES: { id: Quality; label: string; sub: string }[] = [
   { id: 'draft', label: 'Draft', sub: '~8 sn' },
   { id: 'standard', label: 'Standard', sub: '~18 sn' },
@@ -27,8 +63,16 @@ export const Dashboard = () => {
   const [result, setResult] = useState<string | null>(null);
   const [ratio, setRatio] = useState<AspectRatio>('1:1');
   const [quality, setQuality] = useState<Quality>('standard');
-  const [history, setHistory] = useState<any[]>([]);
+  const [history, setHistory] = useState<Generation[]>([]);
   const [progress, setProgress] = useState(0);
+  const [toast, setToast] = useState<{ type: 'error' | 'success'; message: string } | null>(null);
+  const [previewImage, setPreviewImage] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!toast) return;
+    const timeout = window.setTimeout(() => setToast(null), 5200);
+    return () => window.clearTimeout(timeout);
+  }, [toast]);
 
   const fetchHistory = async () => {
     const { data, error } = await supabase
@@ -36,15 +80,15 @@ export const Dashboard = () => {
       .select('*')
       .order('created_at', { ascending: false })
       .limit(8);
-    
+
     if (error) {
-      console.error("Veri çekme hatası:", error.message);
+      console.error('Veri çekme hatası:', error.message);
+      setToast({ type: 'error', message: 'Geçmiş görseller yüklenemedi.' });
       return;
     }
 
     if (data && data.length > 0) {
-      setHistory(data);
-      // Eğer ekranda o an görsel yoksa (yeni giriş yapıldıysa) son görseli merkeze koy
+      setHistory(data as Generation[]);
       if (!result) {
         setResult(data[0].image_url);
       }
@@ -58,20 +102,25 @@ export const Dashboard = () => {
   const handleFileChange = (e: ChangeEvent<HTMLInputElement>) => {
     if (e.target.files?.[0]) {
       const f = e.target.files[0];
-      setFile(f); setPreviewUrl(URL.createObjectURL(f)); setResult(null);
+      setFile(f);
+      setPreviewUrl(URL.createObjectURL(f));
+      setResult(null);
     }
   };
 
-  // Dashboard.tsx içindeki handleGenerate fonksiyonunu bu gerçek versiyonla değiştir:
-
   const handleGenerate = async () => {
-    if (!file) return;
+    if (!file) {
+      setToast({ type: 'error', message: 'Önce bir görsel yükleyin.' });
+      return;
+    }
 
     setIsGenerating(true);
     setProgress(10);
     setResult(null);
+    setToast(null);
 
     try {
+      const preset = PRESETS.find((p) => p.id === selectedPreset) ?? PRESETS[0];
       const safeName = file.name
         .normalize('NFD')
         .replace(/[\u0300-\u036f]/g, '')
@@ -89,12 +138,14 @@ export const Dashboard = () => {
         .getPublicUrl(uploadData.path);
 
       if (!publicUrlData.publicUrl) {
-        throw new Error('Yuklenen gorsel icin public URL alinamadi.');
+        throw new Error('Yüklenen görsel için public URL alınamadı.');
       }
 
       setProgress(30);
 
-      const prompt = `${selectedPreset} style, ${customPrompt}, high-end commercial photography`;
+      const prompt = [preset.prompt, customPrompt.trim(), 'high-end commercial photography, no text, no watermark']
+        .filter(Boolean)
+        .join(', ');
       const prediction = await aiService.generateImage({
         prompt,
         inputImage: publicUrlData.publicUrl,
@@ -108,156 +159,249 @@ export const Dashboard = () => {
       for (let attempt = 0; attempt < maxAttempts; attempt++) {
         if (currentPrediction.status === 'succeeded') break;
         if (currentPrediction.status === 'failed' || currentPrediction.status === 'canceled') {
-          throw new Error(currentPrediction.error || `AI uretimi ${currentPrediction.status}.`);
+          throw new Error(currentPrediction.error || `AI üretimi ${currentPrediction.status}.`);
         }
 
-        await new Promise(resolve => setTimeout(resolve, 2500));
+        await new Promise((resolve) => setTimeout(resolve, 2500));
         currentPrediction = await aiService.checkStatus(prediction.id);
-        setProgress(prev => Math.min(92, Math.max(prev + 2, 35)));
+        setProgress((prev) => Math.min(92, Math.max(prev + 2, 35)));
       }
 
       if (currentPrediction.status !== 'succeeded') {
-        throw new Error('AI uretim zaman asimina ugradi. Replicate panelinden prediction durumunu kontrol edin.');
+        throw new Error('AI üretim zaman aşımına uğradı. Replicate panelinden prediction durumunu kontrol edin.');
       }
 
       if (!currentPrediction.outputUrl) {
-        console.error('Prediction detaylari:', currentPrediction.raw ?? currentPrediction);
-        throw new Error('AI basarili dondu ama gorsel URL bilgisi bulunamadi.');
+        console.error('Prediction detayları:', currentPrediction.raw ?? currentPrediction);
+        throw new Error('AI başarılı döndü ama görsel URL bilgisi bulunamadı.');
       }
 
-      const { error: insertError } = await supabase.from('generations').insert([{
-        image_url: currentPrediction.outputUrl,
-        prompt: `${selectedPreset}: ${customPrompt}`,
-        quality,
-        ratio,
-        status: 'completed'
-      }]);
+      const { error: insertError } = await supabase.from('generations').insert([
+        {
+          image_url: currentPrediction.outputUrl,
+          prompt: `${preset.name}: ${customPrompt.trim() || preset.description}`,
+          quality,
+          ratio,
+          status: 'completed',
+        },
+      ]);
 
       if (insertError) throw insertError;
 
       setProgress(100);
       setResult(currentPrediction.outputUrl);
+      setToast({ type: 'success', message: 'Görsel başarıyla üretildi.' });
       await fetchHistory();
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Bilinmeyen hata';
-      alert(`Hata: ${message}`);
+      setToast({ type: 'error', message });
     } finally {
       setIsGenerating(false);
     }
   };
-  const reset = () => { setFile(null); setPreviewUrl(null); setResult(null); setProgress(0); };
+
+  const reset = () => {
+    setFile(null);
+    setPreviewUrl(null);
+    setResult(null);
+    setProgress(0);
+    setPreviewImage(null);
+  };
 
   return (
-    <div className="flex flex-col h-screen bg-[#0a0a0c] text-[#e8e6f0] overflow-hidden font-sans">
-      <style>{`.panel { background: rgba(255,255,255,.03); border: 1px solid rgba(255,255,255,.07); border-radius: 20px; backdrop-filter: blur(12px); } .gen-btn:hover:not(:disabled) { transform: translateY(-1px); box-shadow: 0 8px 32px rgba(139,92,246,.3); }`}</style>
-      
-      {/* HEADER */}
-      <header className="flex items-center justify-between px-8 h-[60px] border-b border-white/5 bg-black/40 backdrop-blur-md">
-        <div className="flex items-center gap-3">
-          <div className="w-7 h-7 bg-blue-600 rounded-lg flex items-center justify-center"><Zap size={14} fill="white" /></div>
-          <span className="font-bold text-lg tracking-tight">Neurovia <span className="text-blue-500 text-xs ml-1 px-2 py-0.5 bg-blue-500/10 rounded-full border border-blue-500/20 uppercase">Studio</span></span>
+    <div className="min-h-dvh bg-[#0a0a0c] text-[#e8e6f0]">
+      <style>{`
+        .panel {
+          background: rgba(255,255,255,.035);
+          border: 1px solid rgba(255,255,255,.08);
+          border-radius: 20px;
+          backdrop-filter: blur(12px);
+        }
+        .gen-btn:hover:not(:disabled) {
+          transform: translateY(-1px);
+          box-shadow: 0 8px 32px rgba(37,99,235,.3);
+        }
+      `}</style>
+
+      {toast && (
+        <div className="fixed right-4 top-4 z-[70] flex w-[calc(100vw-2rem)] max-w-sm items-start gap-3 rounded-2xl border border-white/10 bg-zinc-950/95 p-4 text-sm shadow-2xl shadow-black/40 backdrop-blur-xl sm:right-6 sm:top-6">
+          <div className={`mt-0.5 rounded-full p-1 ${toast.type === 'error' ? 'bg-red-500/15 text-red-300' : 'bg-green-500/15 text-green-300'}`}>
+            <AlertCircle size={16} />
+          </div>
+          <p className="min-w-0 flex-1 leading-5 text-zinc-200">{toast.message}</p>
+          <button onClick={() => setToast(null)} className="rounded-full p-1 text-zinc-500 hover:bg-white/5 hover:text-zinc-200" aria-label="Bildirimi kapat">
+            <X size={15} />
+          </button>
         </div>
-        <div className="flex items-center gap-2 text-xs text-zinc-500 font-medium">
-          <div className="w-2 h-2 bg-green-500 rounded-full animate-pulse" /> API Connected
+      )}
+
+      <header className="sticky top-0 z-30 flex min-h-16 items-center justify-between gap-4 border-b border-white/5 bg-black/75 px-4 py-3 backdrop-blur-md sm:px-6 lg:px-8">
+        <div className="flex min-w-0 items-center gap-3">
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-blue-600">
+            <Zap size={15} fill="white" />
+          </div>
+          <div className="min-w-0">
+            <span className="block truncate text-base font-bold tracking-tight sm:text-lg">
+              Neurovia <span className="ml-1 rounded-full border border-blue-500/20 bg-blue-500/10 px-2 py-0.5 text-[10px] uppercase text-blue-400">Studio</span>
+            </span>
+          </div>
+        </div>
+        <div className="hidden items-center gap-2 text-xs font-medium text-zinc-500 sm:flex">
+          <div className="h-2 w-2 rounded-full bg-green-500" /> API Connected
         </div>
       </header>
 
-      {/* MAIN CONTENT */}
-      <div className="grid grid-cols-[280px_1fr_260px] gap-4 p-4 flex-1 min-h-0">
-        
-        {/* LEFT: SETTINGS */}
-        <aside className="flex flex-col gap-4 overflow-y-auto pr-1">
-          <div className="panel p-5">
-            <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest block mb-4">Style Preset</label>
-            <div className="space-y-2">
-              {PRESETS.map(p => {
+      <div className="grid gap-4 p-4 sm:p-6 lg:grid-cols-[280px_minmax(0,1fr)_260px] lg:p-4 xl:gap-5">
+        <aside className="order-2 flex min-w-0 flex-col gap-4 lg:order-1">
+          <div className="panel p-4 sm:p-5">
+            <label className="mb-4 block text-[10px] font-bold uppercase tracking-widest text-zinc-500">Style Preset</label>
+            <div className="grid gap-2 sm:grid-cols-3 lg:grid-cols-1">
+              {PRESETS.map((p) => {
                 const Icon = p.icon;
                 const active = selectedPreset === p.id;
                 return (
-                  <button key={p.id} onClick={() => setSelectedPreset(p.id)} className={`w-full flex items-center gap-3 p-3 rounded-xl border transition-all text-left ${active ? 'bg-blue-600/10 border-blue-500/50 text-blue-400' : 'border-white/5 hover:bg-white/5 text-zinc-400'}`}>
-                    <div className={`w-8 h-8 rounded-lg flex items-center justify-center ${active ? 'bg-blue-500/20' : 'bg-white/5'}`}><Icon size={14} /></div>
-                    <div><div className="text-xs font-bold">{p.name}</div><div className="text-[10px] opacity-50">{p.description}</div></div>
-                    {active && <Check size={12} className="ml-auto" />}
+                  <button
+                    key={p.id}
+                    onClick={() => setSelectedPreset(p.id)}
+                    className={`flex min-w-0 items-center gap-3 rounded-xl border p-3 text-left transition-all ${
+                      active ? 'border-blue-500/50 bg-blue-600/10 text-blue-400' : 'border-white/5 text-zinc-400 hover:bg-white/5'
+                    }`}
+                  >
+                    <div className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${active ? 'bg-blue-500/20' : 'bg-white/5'}`}>
+                      <Icon size={15} />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="truncate text-xs font-bold">{p.name}</div>
+                      <div className="truncate text-[10px] opacity-60">{p.description}</div>
+                    </div>
+                    {active && <Check size={12} className="ml-auto shrink-0" />}
                   </button>
-                )
+                );
               })}
             </div>
           </div>
 
-          <div className="panel p-5 flex-1 flex flex-col">
-            <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest block mb-3">Custom Direction</label>
-            <textarea value={customPrompt} onChange={e => setCustomPrompt(e.target.value)} className="flex-1 w-full bg-black/40 border border-white/5 rounded-xl p-3 text-xs outline-none focus:border-blue-500/50 transition-all resize-none" placeholder="e.g. golden hour, soft shadows..." />
+          <div className="panel flex flex-col p-4 sm:p-5 lg:flex-1">
+            <label className="mb-3 block text-[10px] font-bold uppercase tracking-widest text-zinc-500">Custom Direction</label>
+            <textarea
+              value={customPrompt}
+              onChange={(e) => setCustomPrompt(e.target.value)}
+              className="min-h-32 w-full resize-none rounded-xl border border-white/5 bg-black/40 p-3 text-sm outline-none transition-all placeholder:text-zinc-700 focus:border-blue-500/50 lg:min-h-0 lg:flex-1"
+              placeholder="e.g. golden hour, soft shadows..."
+            />
           </div>
 
-          <button onClick={handleGenerate} disabled={isGenerating || !file} className="gen-btn w-full py-4 bg-blue-600 rounded-2xl font-bold text-sm shadow-lg shadow-blue-900/20 flex items-center justify-center gap-2 disabled:opacity-30 disabled:cursor-not-allowed transition-all">
-            {isGenerating ? <div className="w-4 h-4 border-2 border-white/20 border-t-white rounded-full animate-spin" /> : <><Wand2 size={16} /> Generate Image</>}
+          <button
+            onClick={handleGenerate}
+            disabled={isGenerating || !file}
+            className="gen-btn sticky bottom-24 z-20 flex w-full items-center justify-center gap-2 rounded-2xl bg-blue-600 py-4 text-sm font-bold shadow-lg shadow-blue-900/20 transition-all disabled:cursor-not-allowed disabled:opacity-30 lg:static"
+          >
+            {isGenerating ? <div className="h-4 w-4 animate-spin rounded-full border-2 border-white/20 border-t-white" /> : <><Wand2 size={16} /> Generate Image</>}
           </button>
-          
-          {(file || result) && <button onClick={reset} className="w-full py-2 text-zinc-500 text-xs hover:text-red-400 transition-colors flex items-center justify-center gap-2"><RotateCcw size={12}/> Reset Workspace</button>}
+
+          {(file || result) && (
+            <button onClick={reset} className="flex w-full items-center justify-center gap-2 py-2 text-xs text-zinc-500 transition-colors hover:text-red-400">
+              <RotateCcw size={12} /> Reset Workspace
+            </button>
+          )}
         </aside>
 
-        {/* CENTER: WORKSTATION */}
-        <main className="flex flex-col gap-3 min-h-0">
-          {isGenerating && <div className="h-1 w-full bg-white/5 rounded-full overflow-hidden"><div className="h-full bg-blue-500 transition-all duration-500" style={{width: `${progress}%`}} /></div>}
-          
-          <div className="grid grid-cols-2 gap-4 flex-1 min-h-0">
-            {/* INPUT */}
-            <div className="panel relative flex items-center justify-center overflow-hidden border-dashed border-2">
+        <main className="order-1 flex min-w-0 flex-col gap-3 lg:order-2">
+          {isGenerating && (
+            <div className="h-1 w-full overflow-hidden rounded-full bg-white/5">
+              <div className="h-full bg-blue-500 transition-all duration-500" style={{ width: `${progress}%` }} />
+            </div>
+          )}
+
+          <div className="grid min-h-[680px] gap-4 md:grid-cols-2 lg:min-h-[calc(100dvh-112px)]">
+            <div className="panel relative flex min-h-[300px] items-center justify-center overflow-hidden border-2 border-dashed">
               {!previewUrl ? (
-                <label className="w-full h-full flex flex-col items-center justify-center cursor-pointer hover:bg-white/[0.02]">
-                  <Upload className="text-zinc-600 mb-3" size={32} />
+                <label className="flex h-full min-h-[300px] w-full cursor-pointer flex-col items-center justify-center px-6 text-center transition-colors hover:bg-white/[0.02]">
+                  <Upload className="mb-3 text-zinc-600" size={32} />
                   <span className="text-sm font-medium text-zinc-500">Drop image here</span>
-                  <input type="file" className="hidden" onChange={handleFileChange} />
+                  <input type="file" className="hidden" accept="image/*" onChange={handleFileChange} />
                 </label>
               ) : (
-                <div className="relative w-full h-full p-6 flex items-center justify-center">
-                  <img src={previewUrl} className="max-w-full max-h-full object-contain" />
-                  <button onClick={() => {setFile(null); setPreviewUrl(null)}} className="absolute top-4 right-4 p-2 bg-black/60 rounded-full hover:bg-red-500/20 text-white/50 hover:text-red-500 transition-all">✕</button>
+                <div className="relative flex h-full min-h-[300px] w-full items-center justify-center p-4 sm:p-6">
+                  <img src={previewUrl} className="max-h-full max-w-full object-contain" alt="Yüklenen görsel önizlemesi" />
+                  <button
+                    onClick={() => {
+                      setFile(null);
+                      setPreviewUrl(null);
+                    }}
+                    className="absolute right-4 top-4 rounded-full bg-black/70 px-3 py-2 text-sm text-white/70 transition-all hover:bg-red-500/20 hover:text-red-300"
+                    aria-label="Yüklenen görseli kaldır"
+                  >
+                    x
+                  </button>
                 </div>
               )}
             </div>
 
-            {/* OUTPUT */}
-            <div className="panel bg-black/40 relative flex flex-col overflow-hidden">
-              <div className="flex-1 flex items-center justify-center p-6 min-h-0">
+            <div className="panel relative flex min-h-[300px] flex-col overflow-hidden bg-black/40">
+              <div className="flex min-h-0 flex-1 items-center justify-center p-4 sm:p-6">
                 {isGenerating ? (
-                  <div className="text-center"><div className="w-12 h-12 border-4 border-blue-500/20 border-t-blue-500 rounded-full animate-spin mx-auto mb-4" /><p className="text-[10px] font-bold tracking-widest text-blue-500 uppercase">AI Pipeline Active</p></div>
+                  <div className="text-center">
+                    <div className="mx-auto mb-4 h-12 w-12 animate-spin rounded-full border-4 border-blue-500/20 border-t-blue-500" />
+                    <p className="text-[10px] font-bold uppercase tracking-widest text-blue-500">AI Pipeline Active</p>
+                  </div>
                 ) : result ? (
-                  <img src={result} className="max-w-full max-h-full object-contain fade-up" />
+                  <img src={result} className="max-h-full max-w-full object-contain" alt="Üretilen görsel" />
                 ) : (
-                  <div className="opacity-10 text-center"><ImageIcon size={48} className="mx-auto mb-2" /><p className="text-xs font-bold uppercase tracking-widest">Awaiting Output</p></div>
+                  <div className="text-center opacity-10">
+                    <ImageIcon size={48} className="mx-auto mb-2" />
+                    <p className="text-xs font-bold uppercase tracking-widest">Awaiting Output</p>
+                  </div>
                 )}
               </div>
-              
+
               {result && !isGenerating && (
-                <div className="p-4 border-t border-white/5 bg-black/20 flex gap-2">
-                  <a href={result} download className="flex-1 py-3 bg-white text-black rounded-xl font-bold text-xs flex items-center justify-center gap-2 hover:bg-zinc-200 transition-all"><Download size={14} /> Download Image</a>
-                  <button className="p-3 bg-white/5 rounded-xl hover:bg-white/10 transition-all text-zinc-400"><Maximize2 size={14} /></button>
+                <div className="flex gap-2 border-t border-white/5 bg-black/20 p-3 sm:p-4">
+                  <a href={result} download className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-white px-3 py-3 text-xs font-bold text-black transition-all hover:bg-zinc-200">
+                    <Download size={14} /> Download Image
+                  </a>
+                  <button onClick={() => setPreviewImage(result)} className="rounded-xl bg-white/5 p-3 text-zinc-400 transition-all hover:bg-white/10" aria-label="Görseli büyüt">
+                    <Maximize2 size={14} />
+                  </button>
                 </div>
               )}
             </div>
           </div>
         </main>
 
-        {/* RIGHT: HISTORY */}
-        <aside className="flex flex-col gap-4 overflow-y-auto">
-          <div className="panel p-5">
-            <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest block mb-4">Settings</label>
-            <div className="space-y-4">
+        <aside className="order-3 flex min-w-0 flex-col gap-4">
+          <div className="panel p-4 sm:p-5">
+            <label className="mb-4 block text-[10px] font-bold uppercase tracking-widest text-zinc-500">Settings</label>
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-1">
               <div>
-                <p className="text-[10px] text-zinc-600 mb-2 font-bold uppercase">Aspect Ratio</p>
-                <div className="flex flex-wrap gap-2">
-                  {RATIOS.map(r => (
-                    <button key={r} onClick={() => setRatio(r)} className={`px-3 py-1.5 rounded-lg text-[10px] font-bold border transition-all ${ratio === r ? 'bg-blue-500/20 border-blue-500 text-blue-400' : 'bg-white/5 border-transparent text-zinc-500'}`}>{r}</button>
+                <p className="mb-2 text-[10px] font-bold uppercase text-zinc-600">Aspect Ratio</p>
+                <div className="grid grid-cols-5 gap-2 lg:flex lg:flex-wrap">
+                  {RATIOS.map((r) => (
+                    <button
+                      key={r}
+                      onClick={() => setRatio(r)}
+                      className={`rounded-lg border px-2 py-2 text-[10px] font-bold transition-all ${
+                        ratio === r ? 'border-blue-500 bg-blue-500/20 text-blue-400' : 'border-transparent bg-white/5 text-zinc-500'
+                      }`}
+                    >
+                      {r}
+                    </button>
                   ))}
                 </div>
               </div>
               <div>
-                <p className="text-[10px] text-zinc-600 mb-2 font-bold uppercase">Quality</p>
-                <div className="space-y-1">
-                  {QUALITIES.map(q => (
-                    <button key={q.id} onClick={() => setQuality(q.id)} className={`w-full flex justify-between px-3 py-2 rounded-lg text-[10px] font-bold border transition-all ${quality === q.id ? 'bg-blue-500/20 border-blue-500 text-blue-400' : 'bg-white/5 border-transparent text-zinc-500'}`}>
-                      <span>{q.label}</span><span className="opacity-50">{q.sub}</span>
+                <p className="mb-2 text-[10px] font-bold uppercase text-zinc-600">Quality</p>
+                <div className="grid gap-2 sm:grid-cols-3 lg:grid-cols-1">
+                  {QUALITIES.map((q) => (
+                    <button
+                      key={q.id}
+                      onClick={() => setQuality(q.id)}
+                      className={`flex justify-between rounded-lg border px-3 py-2 text-[10px] font-bold transition-all ${
+                        quality === q.id ? 'border-blue-500 bg-blue-500/20 text-blue-400' : 'border-transparent bg-white/5 text-zinc-500'
+                      }`}
+                    >
+                      <span>{q.label}</span>
+                      <span className="opacity-50">{q.sub}</span>
                     </button>
                   ))}
                 </div>
@@ -265,20 +409,46 @@ export const Dashboard = () => {
             </div>
           </div>
 
-          <div className="panel p-5 flex-1 min-h-0 flex flex-col">
-            <div className="flex items-center justify-between mb-4">
-              <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest flex items-center gap-2"><Clock size={12} /> Recent</label>
+          <div className="panel flex min-h-0 flex-col p-4 sm:p-5 lg:flex-1">
+            <div className="mb-4 flex items-center justify-between">
+              <label className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-widest text-zinc-500">
+                <Clock size={12} /> Recent
+              </label>
             </div>
-            <div className="grid grid-cols-2 gap-2 overflow-y-auto pr-1">
-              {history.map(item => (
-                <button key={item.id} onClick={() => setResult(item.image_url)} className="aspect-square rounded-lg overflow-hidden border border-white/5 hover:border-blue-500/50 transition-all bg-black">
-                  <img src={item.image_url} className="w-full h-full object-cover opacity-60 hover:opacity-100" />
+            <div className="grid grid-cols-4 gap-2 overflow-y-auto pr-1 sm:grid-cols-6 lg:grid-cols-2">
+              {history.map((item) => (
+                <button
+                  key={item.id}
+                  onClick={() => setResult(item.image_url)}
+                  className="aspect-square overflow-hidden rounded-lg border border-white/5 bg-black transition-all hover:border-blue-500/50"
+                >
+                  <img src={item.image_url} className="h-full w-full object-cover opacity-70 transition-opacity hover:opacity-100" alt="" />
                 </button>
               ))}
             </div>
           </div>
         </aside>
       </div>
+
+      {previewImage && (
+        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/90 p-4 backdrop-blur-md" role="dialog" aria-modal="true">
+          <button
+            onClick={() => setPreviewImage(null)}
+            className="absolute right-4 top-4 rounded-full bg-white/10 p-3 text-white transition-colors hover:bg-white/20"
+            aria-label="Önizlemeyi kapat"
+          >
+            <X size={18} />
+          </button>
+          <div className="flex max-h-[88dvh] w-full max-w-6xl flex-col gap-3">
+            <div className="min-h-0 flex-1 overflow-hidden rounded-2xl border border-white/10 bg-black">
+              <img src={previewImage} className="h-full max-h-[78dvh] w-full object-contain" alt="Büyük görsel önizleme" />
+            </div>
+            <a href={previewImage} download className="mx-auto flex items-center justify-center gap-2 rounded-xl bg-white px-5 py-3 text-xs font-bold text-black transition-colors hover:bg-zinc-200">
+              <Download size={14} /> Download Image
+            </a>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
