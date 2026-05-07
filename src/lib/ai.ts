@@ -2,7 +2,7 @@ import { supabase } from './supabase';
 
 export type PredictionStatus = 'starting' | 'processing' | 'succeeded' | 'failed' | 'canceled';
 
-export type ImagePrediction = {
+export type MediaPrediction = {
   id: string;
   status: PredictionStatus;
   outputUrl: string | null;
@@ -10,18 +10,21 @@ export type ImagePrediction = {
   raw?: unknown;
 };
 
-type GenerateImageParams = {
+type GenerateMediaParams = {
   prompt: string;
   inputImage?: string;
+  inputVideo?: string;
   aspectRatio: string;
   quality?: 'draft' | 'standard' | 'ultra';
+  duration?: number;
+  fps?: number;
   modelId: string;
   provider: 'replicate' | 'fal';
   advanced?: Record<string, string | number | boolean>;
 };
 
-const invokeGenerateImage = async (body: Record<string, unknown>): Promise<ImagePrediction> => {
-  const { data, error } = await supabase.functions.invoke<ImagePrediction>('generate-image', {
+const invokeGenerateMedia = async (body: Record<string, unknown>): Promise<MediaPrediction> => {
+  const { data, error } = await supabase.functions.invoke<MediaPrediction>('generate-image', {
     body,
   });
 
@@ -37,13 +40,16 @@ const invokeGenerateImage = async (body: Record<string, unknown>): Promise<Image
 };
 
 export const aiService = {
-  async generateImage(params: GenerateImageParams) {
-    return invokeGenerateImage({
+  async generateImage(params: GenerateMediaParams) {
+    return invokeGenerateMedia({
       action: 'create',
       prompt: params.prompt,
       input_image: params.inputImage,
+      input_video: params.inputVideo,
       aspect_ratio: params.aspectRatio,
       quality: params.quality,
+      duration: params.duration,
+      fps: params.fps,
       model_id: params.modelId,
       provider: params.provider,
       advanced: params.advanced ?? {},
@@ -51,7 +57,7 @@ export const aiService = {
   },
 
   async checkStatus(predictionId: string) {
-    return invokeGenerateImage({
+    return invokeGenerateMedia({
       action: 'check',
       prediction_id: predictionId,
     });

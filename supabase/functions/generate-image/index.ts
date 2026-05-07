@@ -9,7 +9,7 @@ const corsHeaders = {
 
 type Provider = "replicate" | "fal";
 
-type ImagePrediction = {
+type MediaPrediction = {
   id: string;
   status: "starting" | "processing" | "succeeded" | "failed" | "canceled";
   outputUrl: string | null;
@@ -23,6 +23,7 @@ type ModelConfig = {
 };
 
 const MODELS: Record<string, ModelConfig> = {
+  // Image Models
   "google/nano-banana-pro": { provider: "replicate", apiModelId: "google/nano-banana-pro" },
   "google/nano-banana": { provider: "replicate", apiModelId: "google/nano-banana" },
   "bytedance/seedream-4.5": { provider: "replicate", apiModelId: "bytedance/seedream-4.5" },
@@ -31,6 +32,15 @@ const MODELS: Record<string, ModelConfig> = {
   "fal/flux-schnell": { provider: "fal", apiModelId: "fal-ai/flux/schnell" },
   "fal/flux-dev": { provider: "fal", apiModelId: "fal-ai/flux/dev" },
   "fal/ideogram-v3": { provider: "fal", apiModelId: "fal-ai/ideogram/v3" },
+  // Video Models
+  "replicate/stable-video-diffusion": { provider: "replicate", apiModelId: "stabilityai/stable-video-diffusion" },
+  "fal/stable-video-diffusion": { provider: "fal", apiModelId: "fal-ai/stable-video-diffusion" },
+  "replicate/zeroscope-v2-xl": { provider: "replicate", apiModelId: "anotherjesse/zeroscope-v2-xl" },
+  "fal/text-to-video-zero": { provider: "fal", apiModelId: "fal-ai/text-to-video-zero" },
+  // Video + Audio Models (Joint Generation)
+  "replicate/ltx-2-distilled": { provider: "replicate", apiModelId: "lightricks/ltx-2-distilled" },
+  "fal/viemo": { provider: "fal", apiModelId: "fal-ai/viemo" },
+  "fal/ltx-2-3-audio-to-video": { provider: "fal", apiModelId: "fal-ai/ltx-2.3/audio-to-video" },
 };
 
 const jsonResponse = (body: unknown, status = 200) => {
@@ -68,7 +78,7 @@ const extractOutputUrl = (output: unknown): string | null => {
   return null;
 };
 
-const normalizeReplicatePrediction = (prediction: Record<string, unknown>): ImagePrediction => ({
+const normalizeReplicatePrediction = (prediction: Record<string, unknown>): MediaPrediction => ({
   id: typeof prediction.id === "string" ? prediction.id : "",
   status: normalizeStatus(prediction.status),
   outputUrl: extractOutputUrl(prediction.output),
@@ -123,13 +133,17 @@ const buildReplicateInput = (params: {
   modelId: string;
   prompt: string;
   inputImage?: string;
+  inputVideo?: string;
   aspectRatio?: string;
   quality?: unknown;
+  duration?: number;
+  fps?: number;
   advanced: Record<string, unknown>;
 }) => {
-  const { modelId, prompt, inputImage, aspectRatio, quality, advanced } = params;
+  const { modelId, prompt, inputImage, inputVideo, aspectRatio, quality, duration, fps, advanced } = params;
   const input: Record<string, unknown> = { prompt };
 
+  // Image Models
   if (modelId === "google/nano-banana-pro") {
     input.aspect_ratio = aspectRatio || "match_input_image";
     input.resolution = advanced.resolution || qualityToResolution(quality);
@@ -166,6 +180,24 @@ const buildReplicateInput = (params: {
     return input;
   }
 
+  // Video Models
+  if (modelId === "replicate/stable-video-diffusion") {
+    // Convert duration and fps to frames if needed
+    const frames = advanced.frames !== undefined ? advanced.frames : 
+                  (duration && fps ? Math.round(duration * fps) : 25);
+    input.frames = frames;
+    input.fps = fps !== undefined ? fps : 8;
+    if (inputImage) input.input_image = inputImage;
+    return input;
+  }
+
+  if (modelId === "replicate/zeroscope-v2-xl") {
+    input.num_frames = duration !== undefined ? Math.round(duration * (fps || 12)) : 16;
+    if (fps) input.fps = fps;
+    return input;
+  }
+
+  // Fallback for any other models
   if (inputImage) input.image_input = [inputImage];
   input.aspect_ratio = aspectRatio || "1:1";
   return input;
@@ -174,25 +206,56 @@ const buildReplicateInput = (params: {
 const buildFalInput = (params: {
   modelId: string;
   prompt: string;
+  inputImage?: string;
+  inputVideo?: string;
   aspectRatio?: string;
+  quality?: unknown;
+  duration?: number;
+  fps?: number;
   advanced: Record<string, unknown>;
 }) => {
-  const { modelId, prompt, aspectRatio, advanced } = params;
+  const { modelId, prompt, inputImage, inputVideo, aspectRatio, quality, duration, fps, advanced } = params;
   const input: Record<string, unknown> = {
     prompt,
-    image_size: sizeToFalImageSize(advanced.size, aspectRatio),
     enable_safety_checker: false,
   };
 
+  // Image Models
   if (modelId === "fal/flux-schnell") {
+    input.image_size = sizeToFalImageSize(advanced.size, aspectRatio);
     input.num_inference_steps = Number(advanced.num_inference_steps ?? 4);
   }
 
   if (modelId === "fal/flux-dev") {
+    input.image_size = sizeToFalImageSize(advanced.size, aspectRatio);
     input.num_inference_steps = Number(advanced.num_inference_steps ?? 28);
     input.guidance_scale = Number(advanced.guidance_scale ?? 3.5);
   }
 
+  if (modelId === "fal/ideogram-v3") {
+    input.image_size = sizeToFalImageSize(advanced.size, aspectRatio);
+  }
+
+  // Video Models
+  if (modelId === "fal/stable-video-diffusion") {
+    // Convert duration and fps to frames if needed
+    const frames = advanced.frames !== undefined ? advanced.frames : 
+                  (duration && fps ? Math.round(duration * fps) : 25);
+    input.frames = frames;
+    input.fps = fps !== undefined ? fps : 8;
+    if (inputImage) input.input_image = inputImage;
+    return input;
+  }
+
+  if (modelId === "fal/text-to-video-zero") {
+    input.num_frames = duration !== undefined ? Math.round(duration * (fps || 12)) : 16;
+    if (fps) input.fps = fps;
+    return input;
+  }
+
+  // Fallback for any other models
+  if (inputImage) input.image_input = [inputImage];
+  input.image_size = sizeToFalImageSize(advanced.size, aspectRatio);
   return input;
 };
 
@@ -271,7 +334,7 @@ const checkFalPrediction = async (token: string, predictionId: string) => {
       outputUrl: null,
       error: typeof statusPayload.error === "string" ? statusPayload.error : "fal.ai generation failed.",
       raw: statusPayload,
-    } satisfies ImagePrediction;
+    } satisfies MediaPrediction;
   }
 
   if (status !== "succeeded") {
@@ -281,7 +344,7 @@ const checkFalPrediction = async (token: string, predictionId: string) => {
       outputUrl: null,
       error: null,
       raw: statusPayload,
-    } satisfies ImagePrediction;
+    } satisfies MediaPrediction;
   }
 
   const result = await fetchJson(`https://queue.fal.run/${parsed.modelId}/requests/${parsed.requestId}`, {
@@ -296,7 +359,7 @@ const checkFalPrediction = async (token: string, predictionId: string) => {
     outputUrl: extractOutputUrl(result),
     error: null,
     raw: result,
-  } satisfies ImagePrediction;
+  } satisfies MediaPrediction;
 };
 
 serve(async (req) => {

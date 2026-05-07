@@ -9,22 +9,22 @@
     "preview": "vite preview --host 127.0.0.1"
   },
   "dependencies": {
-    "@rollup/rollup-darwin-x64": "^4.60.2",
     "@supabase/supabase-js": "^2.105.1",
-    "@vitejs/plugin-react": "^5.0.4",
     "lucide-react": "^0.468.0",
     "react": "^19.1.1",
     "react-dom": "^19.1.1",
-    "react-router-dom": "^7.14.2",
-    "typescript": "^5.9.3",
-    "vite": "^7.1.10"
+    "react-router-dom": "^7.14.2"
   },
   "devDependencies": {
+    "@rollup/rollup-win32-x64-msvc": "^4.60.3",
     "@tailwindcss/postcss": "^4.2.4",
     "@types/node": "^22.10.2",
     "@types/react": "^19.1.16",
     "@types/react-dom": "^19.1.9",
+    "@vitejs/plugin-react": "^5.0.4",
     "supabase": "^2.98.0",
-    "tailwindcss": "^4.2.4"
+    "tailwindcss": "^4.2.4",
+    "typescript": "^5.9.3",
+    "vite": "^7.1.10"
   }
 }

@@ -20,6 +20,8 @@ import {
 import { supabase } from '../lib/supabase';
 import { aiService } from '../lib/ai';
 import { getDefaultAdvancedValues, getModelById, IMAGE_MODELS } from '../lib/modelCatalog';
+import { hasCreditsRemaining, incrementCreditsUsed, getCredits } from '../lib/credits';
+import { useAuth } from '../context/AuthContext';
 import type { AspectRatio, Generation, Quality } from '../types/generation';
 
 const PRESETS = [
@@ -58,6 +60,7 @@ const QUALITIES: { id: Quality; label: string; sub: string }[] = [
 ];
 
 export const Dashboard = () => {
+  const { user } = useAuth();
   const [isGenerating, setIsGenerating] = useState(false);
   const [file, setFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
@@ -123,8 +126,22 @@ export const Dashboard = () => {
     }
   };
 
-  const uploadInputImage = async () => {
-    if (!file || !selectedModel.supportsImageInput) return undefined;
+  const uploadInputMedia = async () => {
+    if (!file) return undefined;
+
+    // Check if the model supports the file type (image or video)
+    const isVideoFile = file.type && file.type.startsWith('video/');
+    const isImageFile = file.type && file.type.startsWith('image/');
+
+    if (isVideoFile && !selectedModel.supportsVideoInput) {
+      throw new Error('Bu model video girişi desteklemez.');
+    }
+    if (isImageFile && !selectedModel.supportsImageInput) {
+      throw new Error('Bu model görüntü girişi desteklemez.');
+    }
+    if (!isVideoFile && !isImageFile) {
+      throw new Error('Desteklenmeyen dosya tipi. Lütfen bir görüntü veya video dosyası yükleyin.');
+    }
 
     const safeName = file.name
       .normalize('NFD')
@@ -139,7 +156,7 @@ export const Dashboard = () => {
     if (uploadError) throw uploadError;
 
     const { data: publicUrlData } = supabase.storage.from('generations').getPublicUrl(uploadData.path);
-    if (!publicUrlData.publicUrl) throw new Error('Yuklenen gorsel icin public URL alinamadi.');
+    if (!publicUrlData.publicUrl) throw new Error('Yüklenen media için public URL alınamadı.');
 
     return publicUrlData.publicUrl;
   };
@@ -155,20 +172,35 @@ export const Dashboard = () => {
       return;
     }
 
+    // Check credits
+    const creditInfo = await getCredits(user?.id);
+    if (!hasCreditsRemaining(creditInfo)) {
+      setToast({ type: 'error', message: 'Krediniz kalmadi. Profile sayfanizdan kredi durumunuzu kontrol edin.' });
+      setIsGenerating(false);
+      return;
+    }
+
     setIsGenerating(true);
     setProgress(10);
     setResult(null);
     setToast(null);
 
     try {
-      const inputImage = await uploadInputImage();
+      const inputMedia = await uploadInputMedia();
       setProgress(30);
+
+      // Determine if input is image or video
+      const isVideoFile = file?.type && file.type.startsWith('video/');
+      const isImageFile = file?.type && file.type.startsWith('image/');
 
       const prediction = await aiService.generateImage({
         prompt,
-        inputImage,
+        inputImage: isImageFile ? inputMedia : undefined,
+        inputVideo: isVideoFile ? inputMedia : undefined,
         aspectRatio: ratio,
         quality,
+        duration: advancedValues.duration as number | undefined,
+        fps: advancedValues.fps as number | undefined,
         modelId: selectedModel.id,
         provider: selectedModel.provider,
         advanced: advancedValues,
@@ -194,15 +226,18 @@ export const Dashboard = () => {
 
       if (!currentPrediction.outputUrl) {
         console.error('Prediction details:', currentPrediction.raw ?? currentPrediction);
-        throw new Error('AI basarili dondu ama gorsel URL bilgisi bulunamadi.');
+        throw new Error('AI basarili dondu ama gorsel/video URL bilgisi bulunamadi.');
       }
 
       const { error: insertError } = await supabase.from('generations').insert([
         {
-          image_url: currentPrediction.outputUrl,
+          image_url: currentPrediction.outputUrl, // For backward compatibility, store thumbnail or video thumbnail here
+          video_url: selectedModel.supportsAudioOutput ? currentPrediction.outputUrl : undefined, // Store video URL if model supports audio/video
           prompt: `${selectedModel.shortLabel} - ${preset.name}: ${customPrompt.trim() || preset.description}`,
           quality,
           ratio,
+          duration: advancedValues.duration as number | undefined,
+          fps: advancedValues.fps as number | undefined,
           status: 'completed',
         },
       ]);
@@ -211,7 +246,8 @@ export const Dashboard = () => {
 
       setProgress(100);
       setResult(currentPrediction.outputUrl);
-      setToast({ type: 'success', message: 'Gorsel basariyla uretildi.' });
+      await incrementCreditsUsed(user?.id);
+      setToast({ type: 'success', message: 'Medya basariyla uretildi.' });
       await fetchHistory();
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Bilinmeyen hata';
@@ -365,34 +401,46 @@ export const Dashboard = () => {
               )}
             </div>
 
-            <div className="panel relative flex min-h-[300px] flex-col overflow-hidden bg-black/40">
-              <div className="flex min-h-0 flex-1 items-center justify-center p-4 sm:p-6">
-                {isGenerating ? (
-                  <div className="text-center">
-                    <div className="mx-auto mb-4 h-12 w-12 animate-spin rounded-full border-4 border-blue-500/20 border-t-blue-500" />
-                    <p className="text-[10px] font-bold uppercase tracking-widest text-blue-500">AI Pipeline Active</p>
-                  </div>
-                ) : result ? (
-                  <img src={result} className="max-h-full max-w-full object-contain" alt="Generated image" />
-                ) : (
-                  <div className="text-center opacity-10">
-                    <ImageIcon size={48} className="mx-auto mb-2" />
-                    <p className="text-xs font-bold uppercase tracking-widest">Awaiting Output</p>
-                  </div>
-                )}
-              </div>
+             <div className="panel relative flex min-h-[300px] flex-col overflow-hidden bg-black/40">
+               <div className="flex min-h-0 flex-1 items-center justify-center p-4 sm:p-6">
+                 {isGenerating ? (
+                   <div className="text-center">
+                     <div className="mx-auto mb-4 h-12 w-12 animate-spin rounded-full border-4 border-blue-500/20 border-t-blue-500" />
+                     <p className="text-[10px] font-bold uppercase tracking-widest text-blue-500">AI Pipeline Active</p>
+                   </div>
+                 ) : result ? (
+                   selectedModel.supportsAudioOutput ? (
+                     <video
+                       src={result}
+                       className="max-h-full max-w-full object-contain"
+                       controls
+                       autoPlay
+                       muted
+                     />
+                   ) : (
+                     <img src={result} className="max-h-full max-w-full object-contain" alt="Generated image" />
+                   )
+                 ) : (
+                   <div className="text-center opacity-10">
+                     <ImageIcon size={48} className="mx-auto mb-2" />
+                     <p className="text-xs font-bold uppercase tracking-widest">Awaiting Output</p>
+                   </div>
+                 )}
+               </div>
 
-              {result && !isGenerating && (
-                <div className="flex gap-2 border-t border-white/5 bg-black/20 p-3 sm:p-4">
-                  <a href={result} download className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-white px-3 py-3 text-xs font-bold text-black transition-all hover:bg-zinc-200">
-                    <Download size={14} /> Download Image
-                  </a>
-                  <button onClick={() => setPreviewImage(result)} className="rounded-xl bg-white/5 p-3 text-zinc-400 transition-all hover:bg-white/10" aria-label="Gorseli buyut">
-                    <Maximize2 size={14} />
-                  </button>
-                </div>
-              )}
-            </div>
+               {result && !isGenerating && (
+                 <div className="flex gap-2 border-t border-white/5 bg-black/20 p-3 sm:p-4">
+                   <a href={result} download className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-white px-3 py-3 text-xs font-bold text-black transition-all hover:bg-zinc-200">
+                     <Download size={14} /> Download {selectedModel.supportsAudioOutput ? 'Video' : 'Image'}
+                   </a>
+                   {!selectedModel.supportsAudioOutput && (
+                     <button onClick={() => setPreviewImage(result)} className="rounded-xl bg-white/5 p-3 text-zinc-400 transition-all hover:bg-white/10" aria-label="Gorseli buyut">
+                       <Maximize2 size={14} />
+                     </button>
+                   )}
+                 </div>
+               )}
+             </div>
           </div>
         </main>
 
@@ -461,69 +509,105 @@ export const Dashboard = () => {
             </div>
           </div>
 
-          <div className="panel p-4 sm:p-5">
-            <label className="mb-4 flex items-center gap-2 text-[10px] font-bold uppercase tracking-widest text-zinc-500">
-              <SlidersHorizontal size={12} /> Advanced
-            </label>
-            <div className="grid gap-3">
-              {selectedModel.controls.length === 0 && <p className="text-xs text-zinc-600">This model has no extra controls.</p>}
-              {selectedModel.controls.map((control) => {
-                const value = advancedValues[control.id] ?? control.defaultValue;
+           <div className="panel p-4 sm:p-5">
+             <label className="mb-4 flex items-center gap-2 text-[10px] font-bold uppercase tracking-widest text-zinc-500">
+               <SlidersHorizontal size={12} /> Advanced
+             </label>
+             <div className="grid gap-3">
+               {selectedModel.supportsAudioOutput && (
+                 <>
+                   <label className="grid gap-2 text-[10px] font-bold uppercase text-zinc-600">
+                     <span className="flex justify-between">
+                       Duration (seconds)
+                       <span className="text-blue-300">{advancedValues.duration ?? 5}s</span>
+                     </span>
+                     <input
+                       type="range"
+                       min="1"
+                       max="30"
+                       step="1"
+                       value={(advancedValues.duration as number) ?? 5}
+                       onChange={(e) => updateAdvancedValue('duration', Number(e.target.value))}
+                       className="w-full accent-blue-500"
+                     />
+                   </label>
+                   <label className="grid gap-2 text-[10px] font-bold uppercase text-zinc-600">
+                     <span className="flex justify-between">
+                       FPS (frames per second)
+                       <span className="text-blue-300">{advancedValues.fps ?? 24} fps</span>
+                     </span>
+                     <input
+                       type="range"
+                       min="8"
+                       max="60"
+                       step="1"
+                       value={(advancedValues.fps as number) ?? 24}
+                       onChange={(e) => updateAdvancedValue('fps', Number(e.target.value))}
+                       className="w-full accent-blue-500"
+                     />
+                   </label>
+                 </>
+               )}
+               {selectedModel.controls.length === 0 && !selectedModel.supportsAudioOutput && (
+                 <p className="text-xs text-zinc-600">This model has no extra controls.</p>
+               )}
+               {selectedModel.controls.map((control) => {
+                 const value = advancedValues[control.id] ?? control.defaultValue;
 
-                if (control.type === 'select') {
-                  return (
-                    <label key={control.id} className="grid gap-2 text-[10px] font-bold uppercase text-zinc-600">
-                      {control.label}
-                      <select
-                        value={String(value)}
-                        onChange={(e) => updateAdvancedValue(control.id, e.target.value)}
-                        className="rounded-lg border border-white/10 bg-black/60 px-3 py-2 text-xs normal-case text-zinc-100 outline-none focus:border-blue-500/60"
-                      >
-                        {control.options.map((option) => (
-                          <option key={option.value} value={option.value}>
-                            {option.label}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                  );
-                }
+                 if (control.type === 'select') {
+                   return (
+                     <label key={control.id} className="grid gap-2 text-[10px] font-bold uppercase text-zinc-600">
+                       {control.label}
+                       <select
+                         value={String(value)}
+                         onChange={(e) => updateAdvancedValue(control.id, e.target.value)}
+                         className="rounded-lg border border-white/10 bg-black/60 px-3 py-2 text-xs normal-case text-zinc-100 outline-none focus:border-blue-500/60"
+                       >
+                         {control.options.map((option) => (
+                           <option key={option.value} value={option.value}>
+                             {option.label}
+                           </option>
+                         ))}
+                       </select>
+                     </label>
+                   );
+                 }
 
-                if (control.type === 'toggle') {
-                  return (
-                    <label key={control.id} className="flex items-center justify-between gap-3 rounded-lg bg-white/5 px-3 py-2 text-xs text-zinc-300">
-                      <span>{control.label}</span>
-                      <input
-                        type="checkbox"
-                        checked={Boolean(value)}
-                        onChange={(e) => updateAdvancedValue(control.id, e.target.checked)}
-                        className="h-4 w-4 accent-blue-500"
-                      />
-                    </label>
-                  );
-                }
+                 if (control.type === 'toggle') {
+                   return (
+                     <label key={control.id} className="flex items-center justify-between gap-3 rounded-lg bg-white/5 px-3 py-2 text-xs text-zinc-300">
+                       <span>{control.label}</span>
+                       <input
+                         type="checkbox"
+                         checked={Boolean(value)}
+                         onChange={(e) => updateAdvancedValue(control.id, e.target.checked)}
+                         className="h-4 w-4 accent-blue-500"
+                       />
+                     </label>
+                   );
+                 }
 
-                const numericValue = Number(value);
-                return (
-                  <label key={control.id} className="grid gap-2 text-[10px] font-bold uppercase text-zinc-600">
-                    <span className="flex justify-between">
-                      {control.label}
-                      <span className="text-blue-300">{control.display ? control.display(numericValue) : numericValue}</span>
-                    </span>
-                    <input
-                      type="range"
-                      min={control.min}
-                      max={control.max}
-                      step={control.step}
-                      value={numericValue}
-                      onChange={(e) => updateAdvancedValue(control.id, Number(e.target.value))}
-                      className="w-full accent-blue-500"
-                    />
-                  </label>
-                );
-              })}
-            </div>
-          </div>
+                 const numericValue = Number(value);
+                 return (
+                   <label key={control.id} className="grid gap-2 text-[10px] font-bold uppercase text-zinc-600">
+                     <span className="flex justify-between">
+                       {control.label}
+                       <span className="text-blue-300">{control.display ? control.display(numericValue) : numericValue}</span>
+                     </span>
+                     <input
+                       type="range"
+                       min={control.min}
+                       max={control.max}
+                       step={control.step}
+                       value={numericValue}
+                       onChange={(e) => updateAdvancedValue(control.id, Number(e.target.value))}
+                       className="w-full accent-blue-500"
+                     />
+                   </label>
+                 );
+               })}
+             </div>
+           </div>
 
           <div className="panel flex min-h-0 flex-col p-4 sm:p-5 lg:flex-1">
             <div className="mb-4 flex items-center justify-between">

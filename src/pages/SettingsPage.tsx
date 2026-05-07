@@ -18,15 +18,16 @@ import {
   Monitor,
   ChevronRight,
 } from 'lucide-react';
+import { useTheme } from '../context/ThemeContext';
 
 type Section = 'profile' | 'preferences' | 'api' | 'data' | 'security';
 
 export const SettingsPage = () => {
+  const { theme, setTheme } = useTheme();
   const [activeSection, setActiveSection] = useState<Section>('profile');
   const [showKeys, setShowKeys] = useState<Record<string, boolean>>({});
   const [savedToast, setSavedToast] = useState<string | null>(null);
 
-  const [darkMode, setDarkMode] = useState<'dark' | 'light' | 'system'>('dark');
   const [language, setLanguage] = useState('en');
   const [notifications, setNotifications] = useState(true);
   const [emailUpdates, setEmailUpdates] = useState(true);
@@ -132,20 +133,20 @@ export const SettingsPage = () => {
                     { value: 'light' as const, icon: Sun, label: 'Light' },
                     { value: 'dark' as const, icon: Moon, label: 'Dark' },
                     { value: 'system' as const, icon: Monitor, label: 'System' },
-                  ].map((theme) => {
-                    const Icon = theme.icon;
+                  ].map((t) => {
+                    const Icon = t.icon;
                     return (
                       <button
-                        key={theme.value}
-                        onClick={() => setDarkMode(theme.value)}
+                        key={t.value}
+                        onClick={() => setTheme(t.value)}
                         className={`flex flex-col items-center gap-2 rounded-xl border p-4 text-sm transition-all ${
-                          darkMode === theme.value
+                          theme === t.value
                             ? 'border-blue-500/50 bg-blue-500/10 text-blue-400'
                             : 'border-white/5 bg-white/5 text-zinc-400 hover:bg-white/10'
                         }`}
                       >
                         <Icon size={20} />
-                        <span>{theme.label}</span>
+                        <span>{t.label}</span>
                       </button>
                     );
                   })}

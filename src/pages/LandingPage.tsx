@@ -1,4 +1,4 @@
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import {
   BrainCircuit,
   Zap,
@@ -13,8 +13,15 @@ import {
   Cpu,
   Download,
 } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
 
 export const LandingPage = () => {
+  const { isAuthenticated } = useAuth();
+  const navigate = useNavigate();
+
+  const handleLaunch = () => {
+    navigate(isAuthenticated ? '/dashboard' : '/auth');
+  };
   return (
     <div className="min-h-dvh bg-[#0a0a0c] text-[#e8e6f0]">
       <nav className="fixed inset-x-0 top-0 z-50 border-b border-white/5 bg-[#0a0a0c]/80 backdrop-blur-xl">
@@ -32,12 +39,12 @@ export const LandingPage = () => {
             >
               Sign In
             </Link>
-            <Link
-              to="/dashboard"
+            <button
+              onClick={handleLaunch}
               className="rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white shadow-lg shadow-blue-600/20 transition-all hover:bg-blue-500 hover:shadow-blue-500/30"
             >
               Launch Studio
-            </Link>
+            </button>
           </div>
         </div>
       </nav>
@@ -67,13 +74,13 @@ export const LandingPage = () => {
           </p>
 
           <div className="flex flex-col items-center gap-4 sm:flex-row sm:justify-center">
-            <Link
-              to="/dashboard"
+            <button
+              onClick={handleLaunch}
               className="group flex items-center gap-2 rounded-2xl bg-blue-600 px-8 py-4 text-base font-semibold shadow-2xl shadow-blue-600/20 transition-all hover:bg-blue-500 hover:shadow-blue-500/30"
             >
               Start Creating Free
               <ArrowRight size={18} className="transition-transform group-hover:translate-x-1" />
-            </Link>
+            </button>
             <a
               href="#features"
               className="flex items-center gap-2 rounded-2xl border border-white/10 bg-white/5 px-8 py-4 text-base font-semibold text-zinc-300 transition-all hover:bg-white/10 hover:text-white"
@@ -253,13 +260,13 @@ export const LandingPage = () => {
             <p className="mx-auto mb-8 max-w-lg text-zinc-400">
               Start creating professional-grade product images today. Free to try, powerful when you scale.
             </p>
-            <Link
-              to="/dashboard"
+            <button
+              onClick={handleLaunch}
               className="group inline-flex items-center gap-2 rounded-2xl bg-blue-600 px-8 py-4 text-base font-semibold shadow-2xl shadow-blue-600/20 transition-all hover:bg-blue-500"
             >
               Get Started Free
               <ArrowRight size={18} className="transition-transform group-hover:translate-x-1" />
-            </Link>
+            </button>
           </div>
         </div>
       </section>
